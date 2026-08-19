@@ -1,0 +1,34 @@
+# Build directories
+/build/
+/cmake-build-*/
+/out/
+
+# CMake-generated files
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+cmake_install.cmake
+compile_commands.json
+Makefile
+Testing/
+_deps/
+
+# Compiled artifacts
+*.a
+*.dylib
+*.dll
+*.exe
+*.o
+*.obj
+*.so
+*.so.*
+
+# Editor and tooling state
+/.cache/
+/.claude/
+/.clangd/
+/.codex/
+/.idea/
+/.vscode/
+*.swp
+*~
