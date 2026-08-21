@@ -1,8 +1,8 @@
-#include "gpu_buffer.hpp"
+#include "benchmark/scenarios/gpu_buffer.hpp"
 
-#include "../hip_resources.hpp"
-#include "../input.hpp"
-#include "../measurement.hpp"
+#include "benchmark/hip_resources.hpp"
+#include "benchmark/input.hpp"
+#include "benchmark/measurement.hpp"
 #include "codec_registry.hpp"
 
 #include <algorithm>

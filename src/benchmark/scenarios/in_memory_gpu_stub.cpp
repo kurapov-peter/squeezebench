@@ -1,4 +1,4 @@
-#include "in_memory_backend.hpp"
+#include "benchmark/scenarios/in_memory_backend.hpp"
 
 #include <stdexcept>
 

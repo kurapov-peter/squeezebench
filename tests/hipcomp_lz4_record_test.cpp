@@ -1,6 +1,6 @@
 #include "codecs/hipcomp_lz4_record.hpp"
 #include "codecs/lz4_record.hpp"
-#include "hip_resources.hpp"
+#include "benchmark/hip_resources.hpp"
 
 #include <gtest/gtest.h>
 

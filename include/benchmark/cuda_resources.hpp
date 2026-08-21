@@ -1,7 +1,7 @@
 #pragma once
 
 #include "benchmark/runner.hpp"
-#include "cache_provisioner.hpp"
+#include "benchmark/cache_provisioner.hpp"
 #include "cuda_error.hpp"
 
 #include <cuda_runtime_api.h>

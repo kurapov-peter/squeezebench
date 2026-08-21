@@ -1,7 +1,7 @@
 #include "benchmark/runner.hpp"
 
-#include "scenarios/compressed_host.hpp"
-#include "scenarios/gpu_buffer.hpp"
+#include "benchmark/scenarios/compressed_host.hpp"
+#include "benchmark/scenarios/gpu_buffer.hpp"
 
 #include <iomanip>
 #include <iostream>

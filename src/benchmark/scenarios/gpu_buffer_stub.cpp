@@ -1,4 +1,4 @@
-#include "gpu_buffer.hpp"
+#include "benchmark/scenarios/gpu_buffer.hpp"
 
 #include <stdexcept>
 

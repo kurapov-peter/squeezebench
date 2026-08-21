@@ -1,7 +1,7 @@
-#include "in_memory_backend.hpp"
+#include "benchmark/scenarios/in_memory_backend.hpp"
 
-#include "../hip_resources.hpp"
-#include "../measurement.hpp"
+#include "benchmark/hip_resources.hpp"
+#include "benchmark/measurement.hpp"
 #include "codec_registry.hpp"
 
 #include <chrono>

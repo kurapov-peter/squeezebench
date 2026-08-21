@@ -1,4 +1,4 @@
-#include "hip_resources.hpp"
+#include "benchmark/hip_resources.hpp"
 
 #include <gtest/gtest.h>
 

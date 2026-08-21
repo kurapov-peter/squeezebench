@@ -1,7 +1,7 @@
-#include "in_memory_backend.hpp"
+#include "benchmark/scenarios/in_memory_backend.hpp"
 
-#include "../cache_provisioner.hpp"
-#include "../measurement.hpp"
+#include "benchmark/cache_provisioner.hpp"
+#include "benchmark/measurement.hpp"
 #include "codec_registry.hpp"
 #include "executors/openmp_executor.hpp"
 

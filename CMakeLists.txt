@@ -303,11 +303,6 @@ if(BUILD_TESTING)
             hipcomp_lz4_compatibility_test
             tests/hipcomp_lz4_compatibility_test.cpp
         )
-        target_include_directories(
-            hipcomp_lz4_compatibility_test
-            PRIVATE
-                src/benchmark
-        )
         target_link_libraries(
             hipcomp_lz4_compatibility_test
             PRIVATE
@@ -322,11 +317,6 @@ if(BUILD_TESTING)
         add_executable(
             hipcomp_lz4_record_test
             tests/hipcomp_lz4_record_test.cpp
-        )
-        target_include_directories(
-            hipcomp_lz4_record_test
-            PRIVATE
-                src/benchmark
         )
         target_link_libraries(
             hipcomp_lz4_record_test
@@ -344,11 +334,6 @@ if(BUILD_TESTING)
         add_executable(
             nvcomp_lz4_record_test
             tests/nvcomp_lz4_record_test.cpp
-        )
-        target_include_directories(
-            nvcomp_lz4_record_test
-            PRIVATE
-                src/benchmark
         )
         target_link_libraries(
             nvcomp_lz4_record_test

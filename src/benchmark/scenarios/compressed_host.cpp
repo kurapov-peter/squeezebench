@@ -1,16 +1,16 @@
-#include "compressed_host.hpp"
+#include "benchmark/scenarios/compressed_host.hpp"
 
-#include "../cache_provisioner.hpp"
-#include "../input.hpp"
-#include "../measurement.hpp"
+#include "benchmark/cache_provisioner.hpp"
+#include "benchmark/input.hpp"
+#include "benchmark/measurement.hpp"
 #include "codecs/lz4_record.hpp"
 #include "executors/openmp_executor.hpp"
 
 #if SQUEEZEBENCH_HAS_HIPCOMP
-#include "../hip_resources.hpp"
+#include "benchmark/hip_resources.hpp"
 #include "codecs/hipcomp_lz4_record.hpp"
 #elif SQUEEZEBENCH_HAS_NVCOMP
-#include "../cuda_resources.hpp"
+#include "benchmark/cuda_resources.hpp"
 #include "codecs/nvcomp_lz4_record.hpp"
 #else
 #error "compressed-host scenario requires a GPU codec backend"

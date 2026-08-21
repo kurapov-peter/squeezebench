@@ -1,7 +1,7 @@
 #pragma once
 
 #include "benchmark/runner.hpp"
-#include "cache_provisioner.hpp"
+#include "benchmark/cache_provisioner.hpp"
 #include "hip_error.hpp"
 
 #include <hip/hip_runtime.h>

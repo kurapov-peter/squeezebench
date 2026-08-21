@@ -1,4 +1,4 @@
-#include "input.hpp"
+#include "benchmark/input.hpp"
 
 #include <fstream>
 #include <stdexcept>

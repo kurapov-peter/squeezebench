@@ -1,8 +1,8 @@
 #include "benchmark/runner.hpp"
 
-#include "../input.hpp"
-#include "../measurement.hpp"
-#include "in_memory_backend.hpp"
+#include "benchmark/input.hpp"
+#include "benchmark/measurement.hpp"
+#include "benchmark/scenarios/in_memory_backend.hpp"
 
 #include <stdexcept>
 #include <string>

@@ -1,4 +1,4 @@
-#include "compressed_host.hpp"
+#include "benchmark/scenarios/compressed_host.hpp"
 
 #include <stdexcept>
 
