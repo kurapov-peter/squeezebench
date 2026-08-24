@@ -1,5 +1,7 @@
 #include "codecs/lz4_record.hpp"
 
+#include "executors/openmp_executor.hpp"
+
 #include <lz4.h>
 
 #include <algorithm>
@@ -86,10 +88,28 @@ CompressedRecord Lz4RecordBuilder::build(std::span<const std::byte> input) const
     return CompressedRecord{std::move(payload), std::move(chunks), input.size()};
 }
 
-CpuLz4RecordDecompressor::CpuLz4RecordDecompressor(std::size_t worker_count)
-    : executor_{worker_count} {}
+class CpuLz4RecordDecompressor::Implementation {
+  public:
+    explicit Implementation(std::size_t worker_count) : executor_{worker_count} {}
 
-std::size_t CpuLz4RecordDecompressor::decompressed_size(CompressedRecordView record) {
+    std::size_t decompressed_size(CompressedRecordView record);
+    CodecIterationResult decompress(CompressedRecordView record, OutputBuffer output);
+    [[nodiscard]] std::size_t worker_count() const noexcept;
+
+  private:
+    [[nodiscard]] bool is_prepared_for(CompressedRecordView record) const;
+
+    OpenMpExecutor executor_;
+    const std::byte* prepared_payload_ = nullptr;
+    std::size_t prepared_payload_size_ = 0;
+    const CompressedChunk* prepared_chunks_ = nullptr;
+    std::size_t prepared_chunk_count_ = 0;
+    std::size_t prepared_output_size_ = 0;
+    std::vector<int> chunk_results_;
+};
+
+std::size_t CpuLz4RecordDecompressor::Implementation::decompressed_size(
+    CompressedRecordView record) {
     if (record.payload.empty() || record.chunks.empty() ||
         record.uncompressed_size == 0) {
         throw std::invalid_argument("compressed record must not be empty");
@@ -123,8 +143,9 @@ std::size_t CpuLz4RecordDecompressor::decompressed_size(CompressedRecordView rec
     return prepared_output_size_;
 }
 
-CodecIterationResult CpuLz4RecordDecompressor::decompress(CompressedRecordView record,
-                                                          OutputBuffer output) {
+CodecIterationResult
+CpuLz4RecordDecompressor::Implementation::decompress(CompressedRecordView record,
+                                                     OutputBuffer output) {
     if (!is_prepared_for(record)) {
         static_cast<void>(decompressed_size(record));
     }
@@ -153,16 +174,39 @@ CodecIterationResult CpuLz4RecordDecompressor::decompress(CompressedRecordView r
     return {prepared_output_size_, stop - start};
 }
 
-std::size_t CpuLz4RecordDecompressor::worker_count() const noexcept {
+std::size_t CpuLz4RecordDecompressor::Implementation::worker_count() const noexcept {
     return executor_.worker_count();
 }
 
-bool CpuLz4RecordDecompressor::is_prepared_for(CompressedRecordView record) const {
+bool CpuLz4RecordDecompressor::Implementation::is_prepared_for(
+    CompressedRecordView record) const {
     return prepared_payload_ == record.payload.data() &&
            prepared_payload_size_ == record.payload.size() &&
            prepared_chunks_ == record.chunks.data() &&
            prepared_chunk_count_ == record.chunks.size() &&
            prepared_output_size_ == record.uncompressed_size;
+}
+
+CpuLz4RecordDecompressor::CpuLz4RecordDecompressor(std::size_t worker_count)
+    : implementation_{std::make_unique<Implementation>(worker_count)} {}
+
+CpuLz4RecordDecompressor::~CpuLz4RecordDecompressor() = default;
+CpuLz4RecordDecompressor::CpuLz4RecordDecompressor(
+    CpuLz4RecordDecompressor&&) noexcept = default;
+CpuLz4RecordDecompressor&
+CpuLz4RecordDecompressor::operator=(CpuLz4RecordDecompressor&&) noexcept = default;
+
+std::size_t CpuLz4RecordDecompressor::decompressed_size(CompressedRecordView record) {
+    return implementation_->decompressed_size(record);
+}
+
+CodecIterationResult CpuLz4RecordDecompressor::decompress(CompressedRecordView record,
+                                                          OutputBuffer output) {
+    return implementation_->decompress(record, output);
+}
+
+std::size_t CpuLz4RecordDecompressor::worker_count() const noexcept {
+    return implementation_->worker_count();
 }
 
 } // namespace squeezebench

@@ -2,11 +2,9 @@
 
 #include "codec.hpp"
 #include "compressed_record.hpp"
-#include "executors/openmp_executor.hpp"
-
 #include <cstddef>
+#include <memory>
 #include <span>
-#include <vector>
 
 namespace squeezebench {
 
@@ -25,6 +23,12 @@ class Lz4RecordBuilder {
 class CpuLz4RecordDecompressor {
   public:
     explicit CpuLz4RecordDecompressor(std::size_t worker_count = 0);
+    ~CpuLz4RecordDecompressor();
+
+    CpuLz4RecordDecompressor(const CpuLz4RecordDecompressor&) = delete;
+    CpuLz4RecordDecompressor& operator=(const CpuLz4RecordDecompressor&) = delete;
+    CpuLz4RecordDecompressor(CpuLz4RecordDecompressor&&) noexcept;
+    CpuLz4RecordDecompressor& operator=(CpuLz4RecordDecompressor&&) noexcept;
 
     // Validates and caches the record layout, and prepares all per-chunk
     // storage outside the measured decompression call.
@@ -35,15 +39,8 @@ class CpuLz4RecordDecompressor {
     [[nodiscard]] std::size_t worker_count() const noexcept;
 
   private:
-    [[nodiscard]] bool is_prepared_for(CompressedRecordView record) const;
-
-    OpenMpExecutor executor_;
-    const std::byte* prepared_payload_ = nullptr;
-    std::size_t prepared_payload_size_ = 0;
-    const CompressedChunk* prepared_chunks_ = nullptr;
-    std::size_t prepared_chunk_count_ = 0;
-    std::size_t prepared_output_size_ = 0;
-    std::vector<int> chunk_results_;
+    class Implementation;
+    std::unique_ptr<Implementation> implementation_;
 };
 
 } // namespace squeezebench

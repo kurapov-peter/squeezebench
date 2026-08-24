@@ -4,7 +4,9 @@
 #include "hip_error.hpp"
 
 #include <chrono>
+#include <hip/hip_runtime.h>
 #include <hipcomp.hpp>
+#include <hipcomp/lz4.hpp>
 #include <memory>
 #include <stdexcept>
 
@@ -23,7 +25,7 @@ gpu_configuration(const CodecConfiguration& configuration) {
 std::unique_ptr<HipcompLz4Codec> make_codec(const CodecConfiguration& configuration) {
     const auto& gpu = gpu_configuration(configuration);
     return std::make_unique<HipcompLz4Codec>(
-        gpu.chunk_size, static_cast<hipStream_t>(gpu.stream.handle), gpu.device_id);
+        gpu.chunk_size, gpu.stream.handle, gpu.device_id);
 }
 
 class TimedHipEvents {
@@ -65,25 +67,37 @@ class TimedHipEvents {
 
 } // namespace
 
-HipcompLz4Codec::HipcompLz4Codec(std::size_t chunk_size,
-                                 hipStream_t stream,
-                                 int device_id)
-    : stream_{stream}, manager_{chunk_size, HIPCOMP_TYPE_UCHAR, stream, device_id} {
-    const auto scratch_size = manager_.get_required_scratch_buffer_size();
-    if (scratch_size != 0) {
-        check_hip(hipMalloc(&scratch_, scratch_size));
-        manager_.set_scratch_buffer(static_cast<std::uint8_t*>(scratch_));
+class HipcompLz4Codec::Implementation {
+  public:
+    Implementation(std::size_t chunk_size, hipStream_t stream, int device_id)
+        : stream_{stream}, manager_{chunk_size, HIPCOMP_TYPE_UCHAR, stream, device_id} {
+        const auto scratch_size = manager_.get_required_scratch_buffer_size();
+        if (scratch_size != 0) {
+            check_hip(hipMalloc(&scratch_, scratch_size));
+            manager_.set_scratch_buffer(static_cast<std::uint8_t*>(scratch_));
+        }
     }
-}
 
-HipcompLz4Codec::~HipcompLz4Codec() {
-    if (scratch_ != nullptr) {
-        static_cast<void>(hipFree(scratch_));
+    ~Implementation() {
+        if (scratch_ != nullptr) {
+            static_cast<void>(hipFree(scratch_));
+        }
     }
-}
+
+    hipStream_t stream_;
+    hipcomp::LZ4Manager manager_;
+    void* scratch_ = nullptr;
+};
+
+HipcompLz4Codec::HipcompLz4Codec(std::size_t chunk_size, void* stream, int device_id)
+    : implementation_{std::make_unique<Implementation>(
+          chunk_size, static_cast<hipStream_t>(stream), device_id)} {}
+
+HipcompLz4Codec::~HipcompLz4Codec() = default;
 
 std::size_t HipcompLz4Codec::max_compressed_size(std::size_t input_size) {
-    return manager_.configure_compression(input_size).max_compressed_buffer_size;
+    return implementation_->manager_.configure_compression(input_size)
+        .max_compressed_buffer_size;
 }
 
 CodecIterationResult HipcompLz4Codec::compress(InputBuffer input, OutputBuffer output) {
@@ -91,7 +105,7 @@ CodecIterationResult HipcompLz4Codec::compress(InputBuffer input, OutputBuffer o
         throw std::invalid_argument("hipCOMP LZ4 cannot compress an empty buffer");
     }
 
-    const auto config = manager_.configure_compression(input.size());
+    const auto config = implementation_->manager_.configure_compression(input.size());
     if (output.size() < config.max_compressed_buffer_size) {
         throw std::length_error("hipCOMP LZ4 output buffer is too small");
     }
@@ -99,16 +113,16 @@ CodecIterationResult HipcompLz4Codec::compress(InputBuffer input, OutputBuffer o
     auto* compressed = reinterpret_cast<std::uint8_t*>(output.data());
     const auto* uncompressed = reinterpret_cast<const std::uint8_t*>(input.data());
 
-    TimedHipEvents timer{stream_};
+    TimedHipEvents timer{implementation_->stream_};
     timer.start();
-    manager_.compress(uncompressed, compressed, config);
+    implementation_->manager_.compress(uncompressed, compressed, config);
     const auto elapsed = timer.stop();
     // hipCOMP 2.3.0 copies an uninitialized shared-memory value into the
     // high-level compression status. HIP launch/synchronization errors are
     // still checked, and scenario preparation performs a full round trip.
     // See docs/hipcomp-lz4-status-issue.md.
 
-    return {manager_.get_compressed_output_size(compressed), elapsed};
+    return {implementation_->manager_.get_compressed_output_size(compressed), elapsed};
 }
 
 std::size_t HipcompLz4Codec::decompressed_size(InputBuffer input) {
@@ -116,7 +130,8 @@ std::size_t HipcompLz4Codec::decompressed_size(InputBuffer input) {
         throw std::invalid_argument("hipCOMP LZ4 cannot inspect an empty buffer");
     }
     const auto* compressed = reinterpret_cast<const std::uint8_t*>(input.data());
-    return manager_.configure_decompression(compressed).decomp_data_size;
+    return implementation_->manager_.configure_decompression(compressed)
+        .decomp_data_size;
 }
 
 CodecIterationResult HipcompLz4Codec::decompress(InputBuffer input,
@@ -126,15 +141,15 @@ CodecIterationResult HipcompLz4Codec::decompress(InputBuffer input,
     }
 
     const auto* compressed = reinterpret_cast<const std::uint8_t*>(input.data());
-    const auto config = manager_.configure_decompression(compressed);
+    const auto config = implementation_->manager_.configure_decompression(compressed);
     if (output.size() < config.decomp_data_size) {
         throw std::length_error("hipCOMP LZ4 output buffer is too small");
     }
 
     auto* uncompressed = reinterpret_cast<std::uint8_t*>(output.data());
-    TimedHipEvents timer{stream_};
+    TimedHipEvents timer{implementation_->stream_};
     timer.start();
-    manager_.decompress(uncompressed, compressed, config);
+    implementation_->manager_.decompress(uncompressed, compressed, config);
     const auto elapsed = timer.stop();
     hipcomp::throwExceptionIfError(*config.get_status(), "hipCOMP LZ4 decompression");
 

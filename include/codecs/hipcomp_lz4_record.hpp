@@ -3,8 +3,6 @@
 #include "codec.hpp"
 #include "compressed_record.hpp"
 
-#include <hip/hip_runtime.h>
-
 #include <cstddef>
 #include <memory>
 
@@ -12,7 +10,7 @@ namespace squeezebench {
 
 class HipcompLz4RecordDecompressor {
   public:
-    explicit HipcompLz4RecordDecompressor(hipStream_t stream, int device_id = 0);
+    explicit HipcompLz4RecordDecompressor(void* stream, int device_id = 0);
     ~HipcompLz4RecordDecompressor();
 
     HipcompLz4RecordDecompressor(const HipcompLz4RecordDecompressor&) = delete;

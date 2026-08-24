@@ -255,9 +255,9 @@ class HipcompLz4RecordDecompressor::Implementation {
     std::vector<hipcompStatus_t> host_statuses_;
 };
 
-HipcompLz4RecordDecompressor::HipcompLz4RecordDecompressor(hipStream_t stream,
-                                                           int device_id)
-    : implementation_{std::make_unique<Implementation>(stream, device_id)} {}
+HipcompLz4RecordDecompressor::HipcompLz4RecordDecompressor(void* stream, int device_id)
+    : implementation_{std::make_unique<Implementation>(static_cast<hipStream_t>(stream),
+                                                       device_id)} {}
 
 HipcompLz4RecordDecompressor::~HipcompLz4RecordDecompressor() = default;
 HipcompLz4RecordDecompressor::HipcompLz4RecordDecompressor(

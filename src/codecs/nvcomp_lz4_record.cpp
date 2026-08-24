@@ -262,9 +262,9 @@ class NvcompLz4RecordDecompressor::Implementation {
     std::vector<nvcompStatus_t> host_statuses_;
 };
 
-NvcompLz4RecordDecompressor::NvcompLz4RecordDecompressor(cudaStream_t stream,
-                                                         int device_id)
-    : implementation_{std::make_unique<Implementation>(stream, device_id)} {}
+NvcompLz4RecordDecompressor::NvcompLz4RecordDecompressor(void* stream, int device_id)
+    : implementation_{std::make_unique<Implementation>(
+          static_cast<cudaStream_t>(stream), device_id)} {}
 
 NvcompLz4RecordDecompressor::~NvcompLz4RecordDecompressor() = default;
 NvcompLz4RecordDecompressor::NvcompLz4RecordDecompressor(

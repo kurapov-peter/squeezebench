@@ -2,11 +2,8 @@
 
 #include "codec.hpp"
 
-#include <hip/hip_runtime.h>
-#include <hipcomp/lz4.hpp>
-
 #include <cstddef>
-#include <cstdint>
+#include <memory>
 
 namespace squeezebench {
 
@@ -16,7 +13,7 @@ class HipcompLz4Codec final : public Compressor, public Decompressor {
   public:
     explicit HipcompLz4Codec(
         std::size_t chunk_size = ::squeezebench::default_chunk_size,
-        hipStream_t stream = nullptr,
+        void* stream = nullptr,
         int device_id = 0);
     ~HipcompLz4Codec();
 
@@ -35,9 +32,8 @@ class HipcompLz4Codec final : public Compressor, public Decompressor {
     CodecIterationResult decompress(InputBuffer input, OutputBuffer output) override;
 
   private:
-    hipStream_t stream_;
-    hipcomp::LZ4Manager manager_;
-    void* scratch_ = nullptr;
+    class Implementation;
+    std::unique_ptr<Implementation> implementation_;
 };
 
 } // namespace squeezebench
