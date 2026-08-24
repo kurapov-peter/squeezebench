@@ -1,6 +1,6 @@
 #include "codecs/hipcomp_lz4_record.hpp"
 #include "codecs/lz4_record.hpp"
-#include "benchmark/hip_resources.hpp"
+#include "hip_resources.hpp"
 
 #include <gtest/gtest.h>
 
@@ -35,7 +35,7 @@ TEST(HipcompLz4RecordDecompressor, DecompressesCpuBuiltRecord) {
     const auto output_size = decompressor.decompressed_size(record.view());
     ASSERT_EQ(output_size, input.size());
     EXPECT_GE(decompressor.transfer_size(), record.payload().size());
-    squeezebench::DeviceBuffer device_output{output_size};
+    squeezebench::HipDeviceBuffer device_output{output_size};
 
     const auto result = decompressor.decompress(
         record.view(), {device_output.data(), device_output.size()});
@@ -58,7 +58,7 @@ TEST(HipcompLz4RecordDecompressor, SupportsExplicitReupload) {
     squeezebench::HipStream stream;
     squeezebench::HipcompLz4RecordDecompressor decompressor{stream};
     const auto output_size = decompressor.decompressed_size(record.view());
-    squeezebench::DeviceBuffer output{output_size};
+    squeezebench::HipDeviceBuffer output{output_size};
 
     decompressor.upload(record.view());
     squeezebench::check_hip(hipStreamSynchronize(stream));
@@ -76,7 +76,7 @@ TEST(HipcompLz4RecordDecompressor, RejectsSmallOutput) {
     squeezebench::HipStream stream;
     squeezebench::HipcompLz4RecordDecompressor decompressor{stream};
     const auto output_size = decompressor.decompressed_size(record.view());
-    squeezebench::DeviceBuffer output{output_size - 1};
+    squeezebench::HipDeviceBuffer output{output_size - 1};
 
     EXPECT_THROW(decompressor.decompress(record.view(), {output.data(), output.size()}),
                  std::length_error);

@@ -2,7 +2,6 @@
 
 #include "benchmark/runner.hpp"
 #include "executors/openmp_executor.hpp"
-
 #include <cstddef>
 #include <memory>
 #include <string_view>

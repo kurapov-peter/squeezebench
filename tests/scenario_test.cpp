@@ -17,12 +17,14 @@ TEST(ScenarioCatalog, ContainsExpectedScenarios) {
 }
 
 TEST(ScenarioCatalog, ReportsGpuAvailabilityFromBuild) {
-    const bool gpu_available = SQUEEZEBENCH_HAS_HIPCOMP != 0;
+    const bool gpu_transfer_available =
+        SQUEEZEBENCH_HAS_HIPCOMP != 0 || SQUEEZEBENCH_HAS_NVCOMP != 0;
+    const bool gpu_compression_available = SQUEEZEBENCH_HAS_HIPCOMP != 0;
 
     EXPECT_EQ(squeezebench::find_scenario("gpu-buffer-to-host").runnable,
-              gpu_available);
+              gpu_transfer_available);
     EXPECT_EQ(squeezebench::find_scenario("gpu-buffer-compress-to-host").runnable,
-              gpu_available);
+              gpu_compression_available);
 }
 
 TEST(ScenarioCatalog, ReportsSharedFormatScenarioAvailability) {

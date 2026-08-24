@@ -2,8 +2,8 @@
 
 #include "codec_registry.hpp"
 #include "hip_error.hpp"
+#include "hip_resources.hpp"
 
-#include <chrono>
 #include <hip/hip_runtime.h>
 #include <hipcomp.hpp>
 #include <hipcomp/lz4.hpp>
@@ -27,43 +27,6 @@ std::unique_ptr<HipcompLz4Codec> make_codec(const CodecConfiguration& configurat
     return std::make_unique<HipcompLz4Codec>(
         gpu.chunk_size, gpu.stream.handle, gpu.device_id);
 }
-
-class TimedHipEvents {
-  public:
-    explicit TimedHipEvents(hipStream_t stream) : stream_{stream} {
-        check_hip(hipEventCreate(&start_));
-        try {
-            check_hip(hipEventCreate(&stop_));
-        } catch (...) {
-            static_cast<void>(hipEventDestroy(start_));
-            throw;
-        }
-    }
-
-    ~TimedHipEvents() {
-        static_cast<void>(hipEventDestroy(stop_));
-        static_cast<void>(hipEventDestroy(start_));
-    }
-
-    void start() {
-        check_hip(hipEventRecord(start_, stream_));
-    }
-
-    std::chrono::nanoseconds stop() {
-        check_hip(hipEventRecord(stop_, stream_));
-        check_hip(hipEventSynchronize(stop_));
-
-        float milliseconds = 0.0F;
-        check_hip(hipEventElapsedTime(&milliseconds, start_, stop_));
-        return std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::duration<double, std::milli>{milliseconds});
-    }
-
-  private:
-    hipStream_t stream_;
-    hipEvent_t start_{};
-    hipEvent_t stop_{};
-};
 
 } // namespace
 
@@ -113,10 +76,10 @@ CodecIterationResult HipcompLz4Codec::compress(InputBuffer input, OutputBuffer o
     auto* compressed = reinterpret_cast<std::uint8_t*>(output.data());
     const auto* uncompressed = reinterpret_cast<const std::uint8_t*>(input.data());
 
-    TimedHipEvents timer{implementation_->stream_};
-    timer.start();
+    HipEventTimer timer;
+    timer.start(implementation_->stream_);
     implementation_->manager_.compress(uncompressed, compressed, config);
-    const auto elapsed = timer.stop();
+    const auto elapsed = timer.stop(implementation_->stream_);
     // hipCOMP 2.3.0 copies an uninitialized shared-memory value into the
     // high-level compression status. HIP launch/synchronization errors are
     // still checked, and scenario preparation performs a full round trip.
@@ -147,10 +110,10 @@ CodecIterationResult HipcompLz4Codec::decompress(InputBuffer input,
     }
 
     auto* uncompressed = reinterpret_cast<std::uint8_t*>(output.data());
-    TimedHipEvents timer{implementation_->stream_};
-    timer.start();
+    HipEventTimer timer;
+    timer.start(implementation_->stream_);
     implementation_->manager_.decompress(uncompressed, compressed, config);
-    const auto elapsed = timer.stop();
+    const auto elapsed = timer.stop(implementation_->stream_);
     hipcomp::throwExceptionIfError(*config.get_status(), "hipCOMP LZ4 decompression");
 
     return {config.decomp_data_size, elapsed};

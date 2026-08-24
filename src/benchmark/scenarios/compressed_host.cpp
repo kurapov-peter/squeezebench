@@ -7,14 +7,17 @@
 #include "executors/openmp_executor.hpp"
 
 #if SQUEEZEBENCH_HAS_HIPCOMP
-#include "benchmark/hip_resources.hpp"
 #include "codecs/hipcomp_lz4_record.hpp"
+#include "hip_resources.hpp"
 #elif SQUEEZEBENCH_HAS_NVCOMP
-#include "benchmark/cuda_resources.hpp"
 #include "codecs/nvcomp_lz4_record.hpp"
+#include "cuda_resources.hpp"
 #else
 #error "compressed-host scenario requires a GPU codec backend"
 #endif
+
+#include "benchmark/gpu_cache_provisioner.hpp"
+#include "benchmark/gpu_timing.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -28,28 +31,61 @@ namespace squeezebench {
 namespace {
 
 #if SQUEEZEBENCH_HAS_HIPCOMP
+using SelectedGpuBackend = HipBackend;
 using GpuStream = HipStream;
-using GpuDeviceBuffer = DeviceBuffer;
-using GpuPinnedBuffer = PinnedBuffer;
+using GpuDeviceBuffer = HipDeviceBuffer;
+using GpuPinnedBuffer = HipPinnedBuffer;
 using GpuEventTimer = HipEventTimer;
-using GpuCacheProvisioner = HipCacheProvisioner;
+using SelectedGpuCacheProvisioner = GpuCacheProvisioner<HipBackend>;
 using GpuRecordDecompressor = HipcompLz4RecordDecompressor;
 using GpuNativeStream = hipStream_t;
 void set_gpu_device(int device) {
     check_hip(hipSetDevice(device));
 }
 #else
+using SelectedGpuBackend = CudaBackend;
 using GpuStream = CudaStream;
 using GpuDeviceBuffer = CudaDeviceBuffer;
 using GpuPinnedBuffer = CudaPinnedBuffer;
 using GpuEventTimer = CudaEventTimer;
-using GpuCacheProvisioner = CudaCacheProvisioner;
+using SelectedGpuCacheProvisioner = GpuCacheProvisioner<CudaBackend>;
 using GpuRecordDecompressor = NvcompLz4RecordDecompressor;
 using GpuNativeStream = cudaStream_t;
 void set_gpu_device(int device) {
     check_cuda(cudaSetDevice(device));
 }
 #endif
+
+MeasurementSample measure_host_to_device(std::size_t iteration,
+                                         GpuNativeStream stream,
+                                         InputBuffer host_source,
+                                         OutputBuffer device_destination,
+                                         GpuEventTimer& timer) {
+    const auto timing = measure_gpu_operation<SelectedGpuBackend>(stream, timer, [&] {
+        SelectedGpuBackend::copy_host_to_device_async(
+            device_destination.data(), host_source.data(), host_source.size(), stream);
+    });
+    return {
+        iteration, host_source.size(), host_source.size(), timing.device, timing.wall};
+}
+
+MeasurementSample measure_device_to_host(std::size_t iteration,
+                                         GpuNativeStream stream,
+                                         InputBuffer device_source,
+                                         OutputBuffer host_destination,
+                                         GpuEventTimer& timer) {
+    const auto timing = measure_gpu_operation<SelectedGpuBackend>(stream, timer, [&] {
+        SelectedGpuBackend::copy_device_to_host_async(host_destination.data(),
+                                                      device_source.data(),
+                                                      device_source.size(),
+                                                      stream);
+    });
+    return {iteration,
+            device_source.size(),
+            device_source.size(),
+            timing.device,
+            timing.wall};
+}
 
 struct PreparedRecord {
     CompressedRecord record;
@@ -192,11 +228,18 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
 
         static_cast<void>(
             decompressor.decompress(record, {host_output.data(), host_output.size()}));
-        static_cast<void>(copy_host_to_device(
-            0, stream, host_output, host_output.size(), device_output, transfer_timer));
+        static_cast<void>(
+            measure_host_to_device(0,
+                                   stream,
+                                   {host_output.data(), host_output.size()},
+                                   {device_output.data(), device_output.size()},
+                                   transfer_timer));
         GpuPinnedBuffer validation{output_size};
-        static_cast<void>(copy_device_to_host(
-            0, stream, device_output, output_size, validation, transfer_timer));
+        static_cast<void>(measure_device_to_host(0,
+                                                 stream,
+                                                 {device_output.data(), output_size},
+                                                 {validation.data(), validation.size()},
+                                                 transfer_timer));
         if (!std::equal(input.begin(), input.end(), validation.data())) {
             throw std::runtime_error("CPU decompression scenario validation failed");
         }
@@ -204,12 +247,12 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
         for (std::size_t index = 0; index < warmups; ++index) {
             static_cast<void>(decompressor.decompress(
                 record, {host_output.data(), host_output.size()}));
-            static_cast<void>(copy_host_to_device(index,
-                                                  stream,
-                                                  host_output,
-                                                  host_output.size(),
-                                                  device_output,
-                                                  transfer_timer));
+            static_cast<void>(
+                measure_host_to_device(index,
+                                       stream,
+                                       {host_output.data(), host_output.size()},
+                                       {device_output.data(), device_output.size()},
+                                       transfer_timer));
         }
 
         std::vector<MeasurementSample> decompression_samples;
@@ -223,12 +266,12 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
             const auto end_start = std::chrono::steady_clock::now();
             decompression_samples.push_back(measure_cpu_decompression(
                 index, decompressor, record, {host_output.data(), host_output.size()}));
-            transfer_samples.push_back(copy_host_to_device(index,
-                                                           stream,
-                                                           host_output,
-                                                           host_output.size(),
-                                                           device_output,
-                                                           transfer_timer));
+            transfer_samples.push_back(
+                measure_host_to_device(index,
+                                       stream,
+                                       {host_output.data(), host_output.size()},
+                                       {device_output.data(), device_output.size()},
+                                       transfer_timer));
             const auto end_stop = std::chrono::steady_clock::now();
             const auto elapsed = end_stop - end_start;
             end_to_end_samples.push_back(
@@ -258,14 +301,18 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
     if (scenario == "compressed-host-to-gpu-decompress") {
         GpuRecordDecompressor decompressor{stream, request.device_id};
         const auto output_size = decompressor.decompressed_size(record);
-        GpuCacheProvisioner cache{request.cache_state, request.device_id, stream};
+        SelectedGpuCacheProvisioner cache{
+            request.cache_state, request.device_id, stream};
         GpuEventTimer upload_timer;
 
         static_cast<void>(decompressor.decompress(
             record, {device_output.data(), device_output.size()}));
         GpuPinnedBuffer validation{output_size};
-        static_cast<void>(copy_device_to_host(
-            0, stream, device_output, output_size, validation, transfer_timer));
+        static_cast<void>(measure_device_to_host(0,
+                                                 stream,
+                                                 {device_output.data(), output_size},
+                                                 {validation.data(), validation.size()},
+                                                 transfer_timer));
         if (!std::equal(input.begin(), input.end(), validation.data())) {
             throw std::runtime_error("GPU decompression scenario validation failed");
         }

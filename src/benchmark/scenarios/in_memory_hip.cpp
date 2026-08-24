@@ -1,8 +1,9 @@
 #include "benchmark/scenarios/in_memory_backend.hpp"
 
-#include "benchmark/hip_resources.hpp"
+#include "benchmark/gpu_cache_provisioner.hpp"
 #include "benchmark/measurement.hpp"
 #include "codec_registry.hpp"
+#include "hip_resources.hpp"
 
 #include <chrono>
 #include <stdexcept>
@@ -63,7 +64,8 @@ ScenarioResult run_gpu(const BenchmarkRequest& request,
     const CodecDescriptor descriptor{request.codec, Device::gpu};
     const auto warmups = request.cache_state == CacheState::cold ? 0 : request.warmups;
     const auto [timer_resolution, timer_overhead] = characterize_steady_clock();
-    HipCacheProvisioner cache{request.cache_state, request.device_id, stream};
+    GpuCacheProvisioner<HipBackend> cache{
+        request.cache_state, request.device_id, stream};
     const auto finish = [&](std::size_t output_bytes,
                             std::optional<MeasurementSeries> compression,
                             std::optional<MeasurementSeries> decompression,
@@ -84,7 +86,7 @@ ScenarioResult run_gpu(const BenchmarkRequest& request,
                                      verified);
     };
 
-    DeviceBuffer device_input{input.size()};
+    HipDeviceBuffer device_input{input.size()};
     check_hip(hipMemcpyAsync(device_input.data(),
                              input.data(),
                              input.size(),
@@ -95,7 +97,7 @@ ScenarioResult run_gpu(const BenchmarkRequest& request,
     if (operation == CodecOperation::compress) {
         auto compressor =
             CodecRegistry::instance().create_compressor(descriptor, configuration);
-        DeviceBuffer output{compressor->max_compressed_size(input.size())};
+        HipDeviceBuffer output{compressor->max_compressed_size(input.size())};
         for (std::size_t index = 0; index < warmups; ++index) {
             static_cast<void>(
                 compressor->compress({device_input.data(), device_input.size()},
@@ -121,7 +123,7 @@ ScenarioResult run_gpu(const BenchmarkRequest& request,
             CodecRegistry::instance().create_decompressor(descriptor, configuration);
         const auto output_size =
             decompressor->decompressed_size({device_input.data(), device_input.size()});
-        DeviceBuffer output{output_size};
+        HipDeviceBuffer output{output_size};
         for (std::size_t index = 0; index < warmups; ++index) {
             static_cast<void>(
                 decompressor->decompress({device_input.data(), device_input.size()},
@@ -146,14 +148,14 @@ ScenarioResult run_gpu(const BenchmarkRequest& request,
         CodecRegistry::instance().create_compressor(descriptor, configuration);
     auto decompressor =
         CodecRegistry::instance().create_decompressor(descriptor, configuration);
-    DeviceBuffer compressed{compressor->max_compressed_size(input.size())};
+    HipDeviceBuffer compressed{compressor->max_compressed_size(input.size())};
     const auto setup_compression =
         compressor->compress({device_input.data(), device_input.size()},
                              {compressed.data(), compressed.size()});
     std::size_t compressed_size = setup_compression.bytes_written;
     const auto decompressed_capacity =
         decompressor->decompressed_size({compressed.data(), compressed_size});
-    DeviceBuffer decompressed{decompressed_capacity};
+    HipDeviceBuffer decompressed{decompressed_capacity};
     for (std::size_t index = 0; index < warmups; ++index) {
         const auto compression =
             compressor->compress({device_input.data(), device_input.size()},

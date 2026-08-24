@@ -1,6 +1,7 @@
 #include "codecs/nvcomp_lz4_record.hpp"
 
 #include "cuda_error.hpp"
+#include "cuda_resources.hpp"
 
 #include <nvcomp/lz4.h>
 #include <nvcomp/version.h>
@@ -81,13 +82,7 @@ class NvcompLz4RecordDecompressor::Implementation {
     Implementation(cudaStream_t stream, int device_id)
         : stream_{stream}, device_id_{device_id} {
         check_cuda(cudaSetDevice(device_id_));
-        check_cuda(cudaEventCreate(&start_));
-        check_cuda(cudaEventCreate(&stop_));
-    }
-
-    ~Implementation() {
-        static_cast<void>(cudaEventDestroy(stop_));
-        static_cast<void>(cudaEventDestroy(start_));
+        timer_ = std::make_unique<CudaEventTimer>();
     }
 
     std::size_t decompressed_size(CompressedRecordView record) {
@@ -166,7 +161,7 @@ class NvcompLz4RecordDecompressor::Implementation {
         }
         copy_to_device(*output_ptrs_, host_output_ptrs_);
 
-        check_cuda(cudaEventRecord(start_, stream_));
+        timer_->start(stream_);
         check_nvcomp(nvcompBatchedLZ4DecompressAsync(
                          reinterpret_cast<const void* const*>(input_ptrs_->data()),
                          static_cast<const std::size_t*>(compressed_sizes_->data()),
@@ -180,11 +175,7 @@ class NvcompLz4RecordDecompressor::Implementation {
                          static_cast<nvcompStatus_t*>(statuses_->data()),
                          stream_),
                      "nvcompBatchedLZ4DecompressAsync");
-        check_cuda(cudaEventRecord(stop_, stream_));
-        check_cuda(cudaEventSynchronize(stop_));
-
-        float milliseconds = 0;
-        check_cuda(cudaEventElapsedTime(&milliseconds, start_, stop_));
+        const auto elapsed = timer_->stop(stream_);
         copy_to_host(host_actual_sizes_, *actual_sizes_);
         copy_to_host(host_statuses_, *statuses_);
         for (std::size_t index = 0; index < record.chunks.size(); ++index) {
@@ -194,8 +185,6 @@ class NvcompLz4RecordDecompressor::Implementation {
                     "nvCOMP record decompression validation failed");
             }
         }
-        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::duration<double, std::milli>{milliseconds});
         return {output_size_, elapsed};
     }
 
@@ -238,8 +227,7 @@ class NvcompLz4RecordDecompressor::Implementation {
 
     cudaStream_t stream_;
     int device_id_;
-    cudaEvent_t start_{};
-    cudaEvent_t stop_{};
+    std::unique_ptr<CudaEventTimer> timer_;
     const std::byte* prepared_payload_ = nullptr;
     std::size_t prepared_payload_size_ = 0;
     const CompressedChunk* prepared_chunks_ = nullptr;

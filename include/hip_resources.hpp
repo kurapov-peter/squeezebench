@@ -1,15 +1,21 @@
 #pragma once
 
-#include "benchmark/gpu_resources.hpp"
+#include "gpu_resources.hpp"
 #include "hip_error.hpp"
 
 #include <hip/hip_runtime.h>
+
+#include <string_view>
 
 namespace squeezebench {
 
 struct HipBackend {
     using Stream = hipStream_t;
     using Event = hipEvent_t;
+
+    static void set_device(int device) {
+        check_hip(hipSetDevice(device));
+    }
 
     static void create_stream(Stream* value) {
         check_hip(hipStreamCreate(value));
@@ -78,9 +84,8 @@ struct HipBackend {
 };
 
 using HipStream = BasicGpuStream<HipBackend>;
-using DeviceBuffer = BasicGpuDeviceBuffer<HipBackend>;
-using PinnedBuffer = BasicGpuPinnedBuffer<HipBackend>;
+using HipDeviceBuffer = BasicGpuDeviceBuffer<HipBackend>;
+using HipPinnedBuffer = BasicGpuPinnedBuffer<HipBackend>;
 using HipEventTimer = BasicGpuEventTimer<HipBackend>;
-using HipCacheProvisioner = BasicGpuCacheProvisioner<HipBackend>;
 
 } // namespace squeezebench

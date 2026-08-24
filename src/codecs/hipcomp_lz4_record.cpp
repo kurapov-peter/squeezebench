@@ -1,6 +1,7 @@
 #include "codecs/hipcomp_lz4_record.hpp"
 
 #include "hip_error.hpp"
+#include "hip_resources.hpp"
 
 #include <hipcomp/lz4.h>
 
@@ -78,13 +79,7 @@ class HipcompLz4RecordDecompressor::Implementation {
     Implementation(hipStream_t stream, int device_id)
         : stream_{stream}, device_id_{device_id} {
         check_hip(hipSetDevice(device_id_));
-        check_hip(hipEventCreate(&start_));
-        check_hip(hipEventCreate(&stop_));
-    }
-
-    ~Implementation() {
-        static_cast<void>(hipEventDestroy(stop_));
-        static_cast<void>(hipEventDestroy(start_));
+        timer_ = std::make_unique<HipEventTimer>();
     }
 
     std::size_t decompressed_size(CompressedRecordView record) {
@@ -165,7 +160,7 @@ class HipcompLz4RecordDecompressor::Implementation {
         }
         copy_to_device(*output_ptrs_, host_output_ptrs_);
 
-        check_hip(hipEventRecord(start_, stream_));
+        timer_->start(stream_);
         check_hipcomp(hipcompBatchedLZ4DecompressAsync(
                           reinterpret_cast<const void* const*>(input_ptrs_->data()),
                           static_cast<const std::size_t*>(compressed_sizes_->data()),
@@ -178,11 +173,7 @@ class HipcompLz4RecordDecompressor::Implementation {
                           static_cast<hipcompStatus_t*>(statuses_->data()),
                           stream_),
                       "hipcompBatchedLZ4DecompressAsync");
-        check_hip(hipEventRecord(stop_, stream_));
-        check_hip(hipEventSynchronize(stop_));
-
-        float milliseconds = 0;
-        check_hip(hipEventElapsedTime(&milliseconds, start_, stop_));
+        const auto elapsed = timer_->stop(stream_);
         copy_to_host(host_actual_sizes_, *actual_sizes_);
         copy_to_host(host_statuses_, *statuses_);
         for (std::size_t index = 0; index < record.chunks.size(); ++index) {
@@ -193,8 +184,6 @@ class HipcompLz4RecordDecompressor::Implementation {
             }
         }
 
-        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::duration<double, std::milli>{milliseconds});
         return {output_size_, elapsed};
     }
 
@@ -231,8 +220,7 @@ class HipcompLz4RecordDecompressor::Implementation {
 
     hipStream_t stream_;
     int device_id_;
-    hipEvent_t start_{};
-    hipEvent_t stop_{};
+    std::unique_ptr<HipEventTimer> timer_;
     const std::byte* prepared_payload_ = nullptr;
     std::size_t prepared_payload_size_ = 0;
     const CompressedChunk* prepared_chunks_ = nullptr;

@@ -160,13 +160,26 @@ if(SQUEEZEBENCH_ENABLE_HIPCOMP_LZ4)
         squeezebench_cli
         PRIVATE
             src/benchmark/scenarios/in_memory_hip.cpp
-            src/benchmark/scenarios/gpu_buffer.cpp
     )
 else()
     target_sources(
         squeezebench_cli
         PRIVATE
             src/benchmark/scenarios/in_memory_gpu_stub.cpp
+    )
+endif()
+if(SQUEEZEBENCH_ENABLE_HIPCOMP_LZ4 OR SQUEEZEBENCH_ENABLE_NVCOMP_LZ4)
+    if(SQUEEZEBENCH_ENABLE_HIPCOMP_LZ4)
+        target_sources(squeezebench_cli PRIVATE
+            src/benchmark/scenarios/gpu_buffer_hip.cpp)
+    else()
+        target_sources(squeezebench_cli PRIVATE
+            src/benchmark/scenarios/gpu_buffer_cuda.cpp)
+    endif()
+else()
+    target_sources(
+        squeezebench_cli
+        PRIVATE
             src/benchmark/scenarios/gpu_buffer_stub.cpp
     )
 endif()

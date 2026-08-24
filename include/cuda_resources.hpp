@@ -1,15 +1,21 @@
 #pragma once
 
-#include "benchmark/gpu_resources.hpp"
 #include "cuda_error.hpp"
+#include "gpu_resources.hpp"
 
 #include <cuda_runtime_api.h>
+
+#include <string_view>
 
 namespace squeezebench {
 
 struct CudaBackend {
     using Stream = cudaStream_t;
     using Event = cudaEvent_t;
+
+    static void set_device(int device) {
+        check_cuda(cudaSetDevice(device));
+    }
 
     static void create_stream(Stream* value) {
         check_cuda(cudaStreamCreate(value));
@@ -81,6 +87,5 @@ using CudaStream = BasicGpuStream<CudaBackend>;
 using CudaDeviceBuffer = BasicGpuDeviceBuffer<CudaBackend>;
 using CudaPinnedBuffer = BasicGpuPinnedBuffer<CudaBackend>;
 using CudaEventTimer = BasicGpuEventTimer<CudaBackend>;
-using CudaCacheProvisioner = BasicGpuCacheProvisioner<CudaBackend>;
 
 } // namespace squeezebench

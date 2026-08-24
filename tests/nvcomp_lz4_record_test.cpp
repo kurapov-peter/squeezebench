@@ -1,6 +1,6 @@
 #include "codecs/lz4_record.hpp"
 #include "codecs/nvcomp_lz4_record.hpp"
-#include "benchmark/cuda_resources.hpp"
+#include "cuda_resources.hpp"
 
 #include <gtest/gtest.h>
 

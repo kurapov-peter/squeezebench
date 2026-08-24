@@ -1,6 +1,7 @@
-#include "benchmark/scenarios/gpu_buffer.hpp"
+#pragma once
 
-#include "benchmark/hip_resources.hpp"
+#include "benchmark/gpu_cache_provisioner.hpp"
+#include "benchmark/gpu_timing.hpp"
 #include "benchmark/input.hpp"
 #include "benchmark/measurement.hpp"
 #include "codec_registry.hpp"
@@ -12,10 +13,15 @@
 #include <vector>
 
 namespace squeezebench {
-namespace {} // namespace
 
-ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
-                                       const BenchmarkRequest& request) {
+template <class Backend>
+ScenarioResult run_gpu_buffer_scenario_for(std::string_view scenario,
+                                           const BenchmarkRequest& request) {
+    using Stream = BasicGpuStream<Backend>;
+    using DeviceBuffer = BasicGpuDeviceBuffer<Backend>;
+    using PinnedBuffer = BasicGpuPinnedBuffer<Backend>;
+    using EventTimer = BasicGpuEventTimer<Backend>;
+
     const bool compressed = scenario == "gpu-buffer-compress-to-host";
     if (!compressed && scenario != "gpu-buffer-to-host") {
         throw std::invalid_argument("unsupported GPU buffer scenario");
@@ -25,20 +31,27 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
     }
 
     const auto input = read_input_file(request.input_path);
-    check_hip(hipSetDevice(request.device_id));
-    HipStream stream;
+    Backend::set_device(request.device_id);
+    Stream stream;
     DeviceBuffer device_input{input.size()};
-    check_hip(hipMemcpyAsync(device_input.data(),
-                             input.data(),
-                             input.size(),
-                             hipMemcpyHostToDevice,
-                             stream));
-    check_hip(hipStreamSynchronize(stream));
+    Backend::copy_host_to_device_async(
+        device_input.data(), input.data(), input.size(), stream);
+    Backend::synchronize_stream(stream);
 
     const auto warmups =
         request.cache_state == CacheState::cold ? std::size_t{0} : request.warmups;
-    HipCacheProvisioner cache{request.cache_state, request.device_id, stream};
-    HipEventTimer transfer_timer;
+    GpuCacheProvisioner<Backend> cache{request.cache_state, request.device_id, stream};
+    EventTimer transfer_timer;
+    const auto measure_download = [&](std::size_t iteration,
+                                      const DeviceBuffer& source,
+                                      std::size_t bytes,
+                                      PinnedBuffer& destination) {
+        const auto timing = measure_gpu_operation<Backend>(stream, transfer_timer, [&] {
+            Backend::copy_device_to_host_async(
+                destination.data(), source.data(), bytes, stream);
+        });
+        return MeasurementSample{iteration, bytes, bytes, timing.device, timing.wall};
+    };
     std::unique_ptr<Compressor> compressor;
     std::unique_ptr<DeviceBuffer> compressed_device;
     std::unique_ptr<PinnedBuffer> host_output;
@@ -68,12 +81,9 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
             decompressor->decompress({compressed_device->data(), transfer_bytes},
                                      {restored.data(), restored.size()}));
         PinnedBuffer validation_host{restored_size};
-        check_hip(hipMemcpyAsync(validation_host.data(),
-                                 restored.data(),
-                                 restored_size,
-                                 hipMemcpyDeviceToHost,
-                                 stream));
-        check_hip(hipStreamSynchronize(stream));
+        Backend::copy_device_to_host_async(
+            validation_host.data(), restored.data(), restored_size, stream);
+        Backend::synchronize_stream(stream);
         if (restored_size != input.size() ||
             !std::equal(input.begin(), input.end(), validation_host.data())) {
             throw std::runtime_error("GPU compression validation failed");
@@ -81,8 +91,8 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
         host_output = std::make_unique<PinnedBuffer>(compressed_device->size());
     } else {
         host_output = std::make_unique<PinnedBuffer>(input.size());
-        static_cast<void>(copy_device_to_host(
-            0, stream, device_input, input.size(), *host_output, transfer_timer));
+        static_cast<void>(
+            measure_download(0, device_input, input.size(), *host_output));
         if (!std::equal(input.begin(), input.end(), host_output->data())) {
             throw std::runtime_error("GPU-to-host transfer validation failed");
         }
@@ -97,12 +107,10 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
                     .bytes_written;
         }
         static_cast<void>(
-            copy_device_to_host(index,
-                                stream,
-                                compressed ? *compressed_device : device_input,
-                                transfer_bytes,
-                                *host_output,
-                                transfer_timer));
+            measure_download(index,
+                             compressed ? *compressed_device : device_input,
+                             transfer_bytes,
+                             *host_output));
     }
 
     std::vector<MeasurementSample> compression_samples;
@@ -129,12 +137,10 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
                  compression_wall_stop - compression_wall_start});
         }
         transfer_samples.push_back(
-            copy_device_to_host(index,
-                                stream,
-                                compressed ? *compressed_device : device_input,
-                                transfer_bytes,
-                                *host_output,
-                                transfer_timer));
+            measure_download(index,
+                             compressed ? *compressed_device : device_input,
+                             transfer_bytes,
+                             *host_output));
         const auto end_stop = std::chrono::steady_clock::now();
         const auto elapsed = end_stop - end_start;
         end_to_end_samples.push_back(

@@ -8,10 +8,16 @@
 namespace squeezebench {
 namespace {
 
-constexpr bool gpu_scenarios_available = SQUEEZEBENCH_HAS_HIPCOMP != 0;
-constexpr std::string_view gpu_blocked_reason =
-    gpu_scenarios_available ? std::string_view{}
-                            : std::string_view{"hipCOMP support is not enabled"};
+constexpr bool gpu_transfer_available =
+    SQUEEZEBENCH_HAS_HIPCOMP != 0 || SQUEEZEBENCH_HAS_NVCOMP != 0;
+constexpr std::string_view gpu_transfer_blocked_reason =
+    gpu_transfer_available ? std::string_view{}
+                           : std::string_view{"HIP or CUDA support is not enabled"};
+constexpr bool gpu_compression_available = SQUEEZEBENCH_HAS_HIPCOMP != 0;
+constexpr std::string_view gpu_compression_blocked_reason =
+    gpu_compression_available
+        ? std::string_view{}
+        : std::string_view{"hipCOMP compression support is not enabled"};
 constexpr bool shared_record_available =
     SQUEEZEBENCH_HAS_LZ4 != 0 &&
     (SQUEEZEBENCH_HAS_HIPCOMP != 0 || SQUEEZEBENCH_HAS_NVCOMP != 0);
@@ -42,14 +48,14 @@ constexpr std::array scenario_descriptors{
     ScenarioDescriptor{
         "gpu-buffer-to-host",
         "Load input into GPU memory during preparation, then copy it to host",
-        gpu_scenarios_available,
-        gpu_blocked_reason,
+        gpu_transfer_available,
+        gpu_transfer_blocked_reason,
     },
     ScenarioDescriptor{
         "gpu-buffer-compress-to-host",
         "Load input into GPU memory, then compress and copy it to host",
-        gpu_scenarios_available,
-        gpu_blocked_reason,
+        gpu_compression_available,
+        gpu_compression_blocked_reason,
     },
     ScenarioDescriptor{
         "compressed-host-cpu-decompress-to-gpu",

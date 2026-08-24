@@ -1,4 +1,4 @@
-#include "benchmark/gpu_resources.hpp"
+#include "gpu_resources.hpp"
 
 #include <gtest/gtest.h>
 
