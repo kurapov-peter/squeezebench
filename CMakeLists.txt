@@ -244,6 +244,12 @@ if(BUILD_TESTING)
             GTest::gtest_main
     )
     gtest_discover_tests(codec_registry_test)
+
+    add_executable(gpu_resources_test tests/gpu_resources_test.cpp)
+    target_include_directories(gpu_resources_test PRIVATE include)
+    target_link_libraries(gpu_resources_test PRIVATE GTest::gtest_main)
+    gtest_discover_tests(gpu_resources_test)
+
     add_test(NAME squeezebench_list_scenarios
              COMMAND squeezebench_cli --list-scenarios)
     set_tests_properties(

@@ -1,181 +1,86 @@
 #pragma once
 
-#include "benchmark/runner.hpp"
-#include "benchmark/cache_provisioner.hpp"
+#include "benchmark/gpu_resources.hpp"
 #include "hip_error.hpp"
 
 #include <hip/hip_runtime.h>
 
-#include <algorithm>
-#include <chrono>
-#include <cstddef>
-#include <memory>
-
 namespace squeezebench {
 
-class HipStream {
-  public:
-    HipStream() {
-        check_hip(hipStreamCreate(&value_));
-    }
-    ~HipStream() {
-        static_cast<void>(hipStreamDestroy(value_));
-    }
-    HipStream(const HipStream&) = delete;
-    HipStream& operator=(const HipStream&) = delete;
-    operator hipStream_t() const {
-        return value_;
-    }
-    void* native_handle() const {
-        return value_;
-    }
+struct HipBackend {
+    using Stream = hipStream_t;
+    using Event = hipEvent_t;
 
-  private:
-    hipStream_t value_{};
-};
-
-class DeviceBuffer {
-  public:
-    explicit DeviceBuffer(std::size_t size) : size_{size} {
-        check_hip(hipMalloc(&data_, size));
+    static void create_stream(Stream* value) {
+        check_hip(hipStreamCreate(value));
     }
-    ~DeviceBuffer() {
-        static_cast<void>(hipFree(data_));
+    static void destroy_stream(Stream value) noexcept {
+        static_cast<void>(hipStreamDestroy(value));
     }
-    DeviceBuffer(const DeviceBuffer&) = delete;
-    DeviceBuffer& operator=(const DeviceBuffer&) = delete;
-    std::byte* data() {
-        return static_cast<std::byte*>(data_);
+    static void allocate_device(void** value, std::size_t size) {
+        check_hip(hipMalloc(value, size));
     }
-    const std::byte* data() const {
-        return static_cast<const std::byte*>(data_);
+    static void free_device(void* value) noexcept {
+        static_cast<void>(hipFree(value));
     }
-    std::size_t size() const {
-        return size_;
+    static void allocate_host(void** value, std::size_t size) {
+        check_hip(hipHostMalloc(value, size));
     }
-
-  private:
-    void* data_{};
-    std::size_t size_;
-};
-
-class PinnedBuffer {
-  public:
-    explicit PinnedBuffer(std::size_t size) : size_{size} {
-        check_hip(hipHostMalloc(&data_, size));
+    static void free_host(void* value) noexcept {
+        static_cast<void>(hipHostFree(value));
     }
-    ~PinnedBuffer() {
-        static_cast<void>(hipHostFree(data_));
+    static void create_event(Event* value) {
+        check_hip(hipEventCreate(value));
     }
-    PinnedBuffer(const PinnedBuffer&) = delete;
-    PinnedBuffer& operator=(const PinnedBuffer&) = delete;
-    std::byte* data() {
-        return static_cast<std::byte*>(data_);
+    static void destroy_event(Event value) noexcept {
+        static_cast<void>(hipEventDestroy(value));
     }
-    const std::byte* data() const {
-        return static_cast<const std::byte*>(data_);
+    static void record_event(Event event, Stream stream) {
+        check_hip(hipEventRecord(event, stream));
     }
-    std::size_t size() const {
-        return size_;
+    static void synchronize_event(Event event) {
+        check_hip(hipEventSynchronize(event));
     }
-
-  private:
-    void* data_{};
-    std::size_t size_;
-};
-
-class HipEvents {
-  public:
-    HipEvents() {
-        check_hip(hipEventCreate(&start_));
-        check_hip(hipEventCreate(&stop_));
-    }
-    ~HipEvents() {
-        static_cast<void>(hipEventDestroy(stop_));
-        static_cast<void>(hipEventDestroy(start_));
-    }
-    HipEvents(const HipEvents&) = delete;
-    HipEvents& operator=(const HipEvents&) = delete;
-    void start(hipStream_t stream) {
-        check_hip(hipEventRecord(start_, stream));
-    }
-    std::chrono::nanoseconds stop(hipStream_t stream) {
-        check_hip(hipEventRecord(stop_, stream));
-        check_hip(hipEventSynchronize(stop_));
+    static std::chrono::nanoseconds elapsed(Event start, Event stop) {
         float milliseconds = 0;
-        check_hip(hipEventElapsedTime(&milliseconds, start_, stop_));
+        check_hip(hipEventElapsedTime(&milliseconds, start, stop));
         return std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::duration<double, std::milli>{milliseconds});
     }
-
-  private:
-    hipEvent_t start_{};
-    hipEvent_t stop_{};
+    static std::size_t l2_cache_size(int device) {
+        hipDeviceProp_t properties{};
+        check_hip(hipGetDeviceProperties(&properties, device));
+        return static_cast<std::size_t>(properties.l2CacheSize);
+    }
+    static void memset_async(void* data, int value, std::size_t size, Stream stream) {
+        check_hip(hipMemsetAsync(data, value, size, stream));
+    }
+    static void synchronize_stream(Stream stream) {
+        check_hip(hipStreamSynchronize(stream));
+    }
+    static void copy_device_to_host_async(void* destination,
+                                          const void* source,
+                                          std::size_t size,
+                                          Stream stream) {
+        check_hip(
+            hipMemcpyAsync(destination, source, size, hipMemcpyDeviceToHost, stream));
+    }
+    static void copy_host_to_device_async(void* destination,
+                                          const void* source,
+                                          std::size_t size,
+                                          Stream stream) {
+        check_hip(
+            hipMemcpyAsync(destination, source, size, hipMemcpyHostToDevice, stream));
+    }
+    static constexpr std::string_view cold_cache_description() {
+        return "best-effort L2 eviction via hipMemsetAsync";
+    }
 };
 
-class HipCacheProvisioner final : public CacheProvisioner {
-  public:
-    HipCacheProvisioner(CacheState state, int device, hipStream_t stream)
-        : stream_{stream}, cold_{state == CacheState::cold} {
-        if (cold_) {
-            hipDeviceProp_t properties{};
-            check_hip(hipGetDeviceProperties(&properties, device));
-            const auto bytes =
-                std::max(std::size_t{8} * 1024 * 1024,
-                         static_cast<std::size_t>(properties.l2CacheSize) * 2);
-            buffer_ = std::make_unique<DeviceBuffer>(bytes);
-        }
-    }
-    void provision() override {
-        if (buffer_) {
-            check_hip(
-                hipMemsetAsync(buffer_->data(), ++pattern_, buffer_->size(), stream_));
-            check_hip(hipStreamSynchronize(stream_));
-        }
-    }
-    std::size_t eviction_bytes() const override {
-        return buffer_ ? buffer_->size() : 0;
-    }
-    std::string_view description() const override {
-        return cold_ ? "best-effort L2 eviction via hipMemsetAsync"
-                     : "warm-up operations; no explicit eviction";
-    }
-
-  private:
-    hipStream_t stream_;
-    bool cold_;
-    std::unique_ptr<DeviceBuffer> buffer_;
-    int pattern_ = 0;
-};
-
-inline MeasurementSample copy_device_to_host(std::size_t iteration,
-                                             hipStream_t stream,
-                                             const DeviceBuffer& source,
-                                             std::size_t bytes,
-                                             PinnedBuffer& destination,
-                                             HipEvents& events) {
-    const auto wall_start = std::chrono::steady_clock::now();
-    events.start(stream);
-    check_hip(hipMemcpyAsync(
-        destination.data(), source.data(), bytes, hipMemcpyDeviceToHost, stream));
-    const auto device_time = events.stop(stream);
-    const auto wall_stop = std::chrono::steady_clock::now();
-    return {iteration, bytes, bytes, device_time, wall_stop - wall_start};
-}
-
-inline MeasurementSample copy_host_to_device(std::size_t iteration,
-                                             hipStream_t stream,
-                                             const PinnedBuffer& source,
-                                             std::size_t bytes,
-                                             DeviceBuffer& destination,
-                                             HipEvents& events) {
-    const auto wall_start = std::chrono::steady_clock::now();
-    events.start(stream);
-    check_hip(hipMemcpyAsync(
-        destination.data(), source.data(), bytes, hipMemcpyHostToDevice, stream));
-    const auto device_time = events.stop(stream);
-    const auto wall_stop = std::chrono::steady_clock::now();
-    return {iteration, bytes, bytes, device_time, wall_stop - wall_start};
-}
+using HipStream = BasicGpuStream<HipBackend>;
+using DeviceBuffer = BasicGpuDeviceBuffer<HipBackend>;
+using PinnedBuffer = BasicGpuPinnedBuffer<HipBackend>;
+using HipEventTimer = BasicGpuEventTimer<HipBackend>;
+using HipCacheProvisioner = BasicGpuCacheProvisioner<HipBackend>;
 
 } // namespace squeezebench

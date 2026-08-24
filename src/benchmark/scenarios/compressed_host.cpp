@@ -31,7 +31,7 @@ namespace {
 using GpuStream = HipStream;
 using GpuDeviceBuffer = DeviceBuffer;
 using GpuPinnedBuffer = PinnedBuffer;
-using GpuEvents = HipEvents;
+using GpuEventTimer = HipEventTimer;
 using GpuCacheProvisioner = HipCacheProvisioner;
 using GpuRecordDecompressor = HipcompLz4RecordDecompressor;
 using GpuNativeStream = hipStream_t;
@@ -42,7 +42,7 @@ void set_gpu_device(int device) {
 using GpuStream = CudaStream;
 using GpuDeviceBuffer = CudaDeviceBuffer;
 using GpuPinnedBuffer = CudaPinnedBuffer;
-using GpuEvents = CudaEvents;
+using GpuEventTimer = CudaEventTimer;
 using GpuCacheProvisioner = CudaCacheProvisioner;
 using GpuRecordDecompressor = NvcompLz4RecordDecompressor;
 using GpuNativeStream = cudaStream_t;
@@ -102,11 +102,11 @@ MeasurementSample measure_record_upload(std::size_t iteration,
                                         GpuNativeStream stream,
                                         GpuRecordDecompressor& decompressor,
                                         CompressedRecordView record,
-                                        GpuEvents& events) {
+                                        GpuEventTimer& timer) {
     const auto wall_start = std::chrono::steady_clock::now();
-    events.start(stream);
+    timer.start(stream);
     decompressor.upload(record);
-    const auto device_time = events.stop(stream);
+    const auto device_time = timer.stop(stream);
     const auto wall_stop = std::chrono::steady_clock::now();
     const auto bytes = decompressor.transfer_size();
     return {iteration, bytes, bytes, device_time, wall_stop - wall_start};
@@ -181,7 +181,7 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
     set_gpu_device(request.device_id);
     GpuStream stream;
     GpuDeviceBuffer device_output{record.uncompressed_size};
-    GpuEvents transfer_events;
+    GpuEventTimer transfer_timer;
 
     if (scenario == "compressed-host-cpu-decompress-to-gpu") {
         OpenMpExecutor executor{request.workers};
@@ -192,15 +192,11 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
 
         static_cast<void>(
             decompressor.decompress(record, {host_output.data(), host_output.size()}));
-        static_cast<void>(copy_host_to_device(0,
-                                              stream,
-                                              host_output,
-                                              host_output.size(),
-                                              device_output,
-                                              transfer_events));
+        static_cast<void>(copy_host_to_device(
+            0, stream, host_output, host_output.size(), device_output, transfer_timer));
         GpuPinnedBuffer validation{output_size};
         static_cast<void>(copy_device_to_host(
-            0, stream, device_output, output_size, validation, transfer_events));
+            0, stream, device_output, output_size, validation, transfer_timer));
         if (!std::equal(input.begin(), input.end(), validation.data())) {
             throw std::runtime_error("CPU decompression scenario validation failed");
         }
@@ -213,7 +209,7 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
                                                   host_output,
                                                   host_output.size(),
                                                   device_output,
-                                                  transfer_events));
+                                                  transfer_timer));
         }
 
         std::vector<MeasurementSample> decompression_samples;
@@ -232,7 +228,7 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
                                                            host_output,
                                                            host_output.size(),
                                                            device_output,
-                                                           transfer_events));
+                                                           transfer_timer));
             const auto end_stop = std::chrono::steady_clock::now();
             const auto elapsed = end_stop - end_start;
             end_to_end_samples.push_back(
@@ -263,20 +259,20 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
         GpuRecordDecompressor decompressor{stream, request.device_id};
         const auto output_size = decompressor.decompressed_size(record);
         GpuCacheProvisioner cache{request.cache_state, request.device_id, stream};
-        GpuEvents upload_events;
+        GpuEventTimer upload_timer;
 
         static_cast<void>(decompressor.decompress(
             record, {device_output.data(), device_output.size()}));
         GpuPinnedBuffer validation{output_size};
         static_cast<void>(copy_device_to_host(
-            0, stream, device_output, output_size, validation, transfer_events));
+            0, stream, device_output, output_size, validation, transfer_timer));
         if (!std::equal(input.begin(), input.end(), validation.data())) {
             throw std::runtime_error("GPU decompression scenario validation failed");
         }
 
         for (std::size_t index = 0; index < warmups; ++index) {
             static_cast<void>(measure_record_upload(
-                index, stream, decompressor, record, upload_events));
+                index, stream, decompressor, record, upload_timer));
             static_cast<void>(decompressor.decompress(
                 record, {device_output.data(), device_output.size()}));
         }
@@ -291,7 +287,7 @@ ScenarioResult run_compressed_host_scenario(std::string_view scenario,
             cache.provision();
             const auto end_start = std::chrono::steady_clock::now();
             upload_samples.push_back(measure_record_upload(
-                index, stream, decompressor, record, upload_events));
+                index, stream, decompressor, record, upload_timer));
             decompression_samples.push_back(measure_gpu_decompression(
                 index,
                 decompressor,

@@ -38,7 +38,7 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
     const auto warmups =
         request.cache_state == CacheState::cold ? std::size_t{0} : request.warmups;
     HipCacheProvisioner cache{request.cache_state, request.device_id, stream};
-    HipEvents transfer_events;
+    HipEventTimer transfer_timer;
     std::unique_ptr<Compressor> compressor;
     std::unique_ptr<DeviceBuffer> compressed_device;
     std::unique_ptr<PinnedBuffer> host_output;
@@ -82,7 +82,7 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
     } else {
         host_output = std::make_unique<PinnedBuffer>(input.size());
         static_cast<void>(copy_device_to_host(
-            0, stream, device_input, input.size(), *host_output, transfer_events));
+            0, stream, device_input, input.size(), *host_output, transfer_timer));
         if (!std::equal(input.begin(), input.end(), host_output->data())) {
             throw std::runtime_error("GPU-to-host transfer validation failed");
         }
@@ -102,7 +102,7 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
                                 compressed ? *compressed_device : device_input,
                                 transfer_bytes,
                                 *host_output,
-                                transfer_events));
+                                transfer_timer));
     }
 
     std::vector<MeasurementSample> compression_samples;
@@ -134,7 +134,7 @@ ScenarioResult run_gpu_buffer_scenario(std::string_view scenario,
                                 compressed ? *compressed_device : device_input,
                                 transfer_bytes,
                                 *host_output,
-                                transfer_events));
+                                transfer_timer));
         const auto end_stop = std::chrono::steady_clock::now();
         const auto elapsed = end_stop - end_start;
         end_to_end_samples.push_back(
